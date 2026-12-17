@@ -1,1 +1,58 @@
+name: Build ChuDeck
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
 
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get the pinned Moonlight source
+        uses: actions/checkout@v7
+        with:
+          repository: moonlight-stream/moonlight-android
+          ref: c1836b55fabedc68242b3082858ac9ce69cf4176
+          path: src
+          submodules: recursive
+
+      - name: Apply ChuDeck changes
+        run: |
+          git -C src apply --whitespace=nowarn ../chudeck.patch
+          zip -qr ChuDeck-source.zip src -x '*.git*'
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Accept Android SDK licenses
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+
+      - name: Test data and bitrate math
+        working-directory: src
+        run: |
+          javac -d /tmp/t app/src/main/java/com/limelight/ChuDeck.java chudeck/ChuDeckTest.java
+          java -cp /tmp/t ChuDeckTest
+
+      - name: Build APKs
+        working-directory: src
+        run: ./gradlew assembleNonRootDebug assembleNonRootRelease
+
+      - name: Check the 32-bit APK contains the streaming library
+        run: unzip -l src/app/build/outputs/apk/nonRoot/release/*armeabi-v7a*.apk | grep lib/armeabi-v7a/libmoonlight-core.so
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ChuDeck-APKs
+          path: src/app/build/outputs/apk/nonRoot/*/*.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ChuDeck-source
+          path: ChuDeck-source.zip
